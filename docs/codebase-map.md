@@ -1,147 +1,123 @@
-# Codebase Map (Task-Oriented)
+# Codebase Map
 
-Canonical navigation guide for CodexMonitor. Use this as: "if you need X, edit Y".
+本仓库只包含 Windows Codex 实时监控器。若要修改某项能力，从下列最窄入口开始；
+不要重新引入旧 CodexMonitor 的 agent 编排、daemon、remote、terminal、dictation 或
+移动端层。
 
-Related docs:
+## 启动与外壳
 
-- Setup/build/release: `README.md`
-- iOS remote over Tailscale (TCP): `docs/mobile-ios-tailscale-blueprint.md`
-
-## Start Here: How Changes Flow
-
-For backend behavior, follow this path in order:
-
-1. Frontend callsite: `src/features/**` hooks/components
-2. Frontend IPC API: `src/services/tauri.ts`
-3. Tauri command registration: `src-tauri/src/lib.rs` (`invoke_handler`)
-4. App adapter: `src-tauri/src/{codex,workspaces,git,files,settings,prompts}/*`
-5. Shared core source of truth: `src-tauri/src/shared/*`
-6. Daemon RPC method parity: `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`
-7. Daemon state/wiring implementation: `src-tauri/src/bin/codex_monitor_daemon.rs`
-8. Standalone daemon lifecycle CLI: `src-tauri/src/bin/codex_monitor_daemonctl.rs`
-
-If a behavior must work in both app and daemon, implement it in `src-tauri/src/shared/*` first.
-
-## If You Need X, Edit Y
-
-| Need | Primary files to edit |
+| 任务 | 文件 |
 | --- | --- |
-| App-level UI composition/layout wiring | `src/App.tsx`, `src/features/app/components/AppLayout.tsx`, `src/features/app/bootstrap/*`, `src/features/app/orchestration/*`, `src/features/app/hooks/*` |
-| Add/change Tauri IPC methods used by frontend | `src/services/tauri.ts`, `src-tauri/src/lib.rs`, matching backend adapter module |
-| Add/change app-server event handling in UI | `src/services/events.ts`, `src/features/app/hooks/useAppServerEvents.ts`, `src/utils/appServerEvents.ts`, `src/features/threads/utils/threadNormalize.ts` |
-| Change thread state transitions | `src/features/threads/hooks/useThreadsReducer.ts`, `src/features/threads/hooks/threadReducer/*`, `src/features/threads/hooks/useThreads.ts`, focused thread hooks under `src/features/threads/hooks/*` |
-| Change workspace lifecycle/worktree behavior | `src/features/workspaces/hooks/useWorkspaces.ts`, `src-tauri/src/workspaces/commands.rs`, `src-tauri/src/shared/workspaces_core.rs`, `src-tauri/src/shared/workspaces_core/*`, `src-tauri/src/shared/worktree_core.rs` |
-| Change settings model/load/update | `src/features/settings/components/SettingsView.tsx`, `src/features/settings/hooks/useAppSettings.ts`, `src/services/tauri.ts`, `src-tauri/src/settings/mod.rs`, `src-tauri/src/shared/settings_core.rs`, `src-tauri/src/types.rs`, `src/types.ts` |
-| Change Git/GitHub backend behavior | `src/features/git/hooks/*`, `src/services/tauri.ts`, `src-tauri/src/git/mod.rs`, `src-tauri/src/shared/git_ui_core.rs`, `src-tauri/src/shared/git_ui_core/*`, `src-tauri/src/shared/git_core.rs`, `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`, `src-tauri/src/bin/codex_monitor_daemon/rpc/git.rs` |
-| Change prompts CRUD/listing behavior | `src/features/prompts/hooks/useCustomPrompts.ts`, `src/features/prompts/components/PromptPanel.tsx`, `src/services/tauri.ts`, `src-tauri/src/prompts.rs`, `src-tauri/src/shared/prompts_core.rs`, `src-tauri/src/bin/codex_monitor_daemon/rpc.rs` |
-| Change file read/write for Agents/config | `src/services/tauri.ts`, `src-tauri/src/files/mod.rs`, `src-tauri/src/shared/files_core.rs`, `src-tauri/src/bin/codex_monitor_daemon/rpc.rs` |
-| Add/change daemon JSON-RPC surface | `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`, `src-tauri/src/bin/codex_monitor_daemon/rpc/*`, `src-tauri/src/bin/codex_monitor_daemon.rs`, matching shared core |
+| React 启动 | `src/main.tsx` |
+| Tauri 启动、状态注册、IPC 白名单、关闭到托盘 | `src-tauri/src/lib.rs` |
+| Rust 二进制入口 | `src-tauri/src/main.rs` |
+| Windows 托盘菜单、双击恢复 | `src-tauri/src/monitor/tray.rs` |
+| 主窗口尺寸、安全策略、NSIS bundle | `src-tauri/tauri.conf.json`、`src-tauri/tauri.windows.conf.json` |
+| Tauri 权限 | `src-tauri/capabilities/default.json` |
 
-## Frontend Navigation
+## 前端监控界面
 
-- Composition root: `src/App.tsx`
-- App bootstrap orchestration: `src/features/app/bootstrap/*`
-- App layout/thread/workspace orchestration: `src/features/app/orchestration/*`
-- Tauri IPC wrapper: `src/services/tauri.ts`
-- Tauri event hub (single-listener fanout): `src/services/events.ts`
-- Event subscription hook: `src/features/app/hooks/useTauriEvent.ts`
-- App-server event router: `src/features/app/hooks/useAppServerEvents.ts`
-- Shared frontend types: `src/types.ts`
+| 任务 | 文件 |
+| --- | --- |
+| 组合根、初始化订阅 | `src/monitor/MonitorApp.tsx` |
+| 配额、上下文、项目、Tibo 重置情报、诊断 UI 与窗口控件 | `src/monitor/MonitorDashboard.tsx` |
+| 视觉 tokens、悬浮窗布局和响应式样式 | `src/monitor/monitor.css` |
+| 前端快照 contract | `src/monitor/types.ts` |
+| 不可信 IPC/event payload 归一化 | `src/monitor/normalize.ts` |
+| Tauri invoke 与唯一事件订阅 | `src/monitor/service.ts` |
+| 获取/刷新/订阅控制器 | `src/monitor/useMonitor.ts` |
+| context 百分比与危险等级 | `src/monitor/context.ts` |
+| reset 倒计时、时间戳兼容 | `src/monitor/time.ts` |
+| feature 导出 | `src/monitor/index.ts` |
 
-### Import Aliases
+前端只认 `MonitorSnapshot`，不得加入任意 app-server JSON 或通用 method invoke。
+新增 IPC 必须先证明属于监控范围，并同步 Rust command、service、类型和测试。
 
-Use TS/Vite aliases for refactor-safe imports:
+## Rust 数据层
 
-- `@/*` -> `src/*`
-- `@app/*` -> `src/features/app/*`
-- `@settings/*` -> `src/features/settings/*`
-- `@threads/*` -> `src/features/threads/*`
-- `@services/*` -> `src/services/*`
-- `@utils/*` -> `src/utils/*`
+| 任务 | 文件 |
+| --- | --- |
+| app-server 进程、stdio、五项只读白名单、typed 通知投影 | `src-tauri/src/monitor/app_server.rs` |
+| 连接/刷新、last-good、快照合并和 `monitor://snapshot` | `src-tauri/src/monitor/manager.rs` |
+| 动态配额窗口归一化 | `src-tauri/src/monitor/quota.rs` |
+| sessions/archived_sessions 有界只读扫描、追加字节增量解析与 Git 查询 | `src-tauri/src/monitor/session.rs` |
+| Tibo 社区 feed 发现、X oEmbed 复核、typed 投影 | `src-tauri/src/monitor/tibo.rs` |
+| 序列化后的快照/诊断类型 | `src-tauri/src/monitor/types.rs` |
+| 六个 Tauri commands | `src-tauri/src/monitor/commands.rs` |
+| monitor 模块注册 | `src-tauri/src/monitor/mod.rs` |
+| Windows 可执行文件解析和子进程树终止 | `src-tauri/src/shared/process_core.rs` |
 
-### Threads
+共享业务逻辑应进入 `src-tauri/src/monitor/*`。`lib.rs` 保持 Tauri adapter；不要在
+命令函数中复制配额、session 或连接逻辑。
 
-- Orchestrator: `src/features/threads/hooks/useThreads.ts`
-- Reducer composition entrypoint: `src/features/threads/hooks/useThreadsReducer.ts`
-- Reducer slices: `src/features/threads/hooks/threadReducer/*`
-- Event-focused handlers: `src/features/threads/hooks/useThreadEventHandlers.ts`, `src/features/threads/hooks/useThreadTurnEvents.ts`, `src/features/threads/hooks/useThreadItemEvents.ts`, `src/features/threads/hooks/useThreadApprovalEvents.ts`, `src/features/threads/hooks/useThreadUserInputEvents.ts`
-- Message send/steer/interrupt: `src/features/threads/hooks/useThreadMessaging.ts`
-- Persistence/local thread metadata: `src/features/threads/hooks/useThreadStorage.ts`, `src/features/threads/utils/threadStorage.ts`
+## 数据流
 
-### Workspaces
+```text
+本机 codex app-server（stdio）
+  -> app_server.rs（请求白名单 / typed 六类事件）
+  -> manager.rs（快照与数据状态）
+  -> monitor://snapshot
+  -> service.ts（运行时归一化）
+  -> useMonitor.ts
+  -> MonitorDashboard.tsx
 
-- Workspace state and lifecycle: `src/features/workspaces/hooks/useWorkspaces.ts`
-- Workspace home behavior: `src/features/workspaces/hooks/useWorkspaceHome.ts`
-- Workspace file list and reads in app layer: `src/features/app/hooks/useWorkspaceFileListing.ts`, `src/features/workspaces/hooks/useWorkspaceFiles.ts`
+CODEX_HOME/sessions + archived_sessions
+  -> session.rs（只取结构/数字字段）
+  -> manager.rs
 
-### Settings
+codex-reset.com 公开社区 feed（发现候选）
+  -> publish.x.com/oembed（免认证作者复核）
+  -> tibo.rs（上限/清理/typed 投影）
+  -> manager.rs
+```
 
-- Main settings surface: `src/features/settings/components/SettingsView.tsx`
-- Settings state + persistence flow: `src/features/settings/hooks/useAppSettings.ts`, `src/features/app/hooks/useAppSettingsController.ts`
-- Typed settings contracts: `src/types.ts`
+## 刷新与状态
 
-### Git
+- 本地 session 轮询：manager 每 15 秒触发；provider 自身最短间隔 10 秒。
+- app-server 断线重连：约每 30 秒。
+- 配额读取：约每 5 分钟，并可由手动刷新触发。
+- Tibo 情报：启动时、每 2 小时及手动刷新时检查；30 秒内重复请求会被抑制。
+- Git 项目信息缓存：5 分钟；两个只读命令共享 3 秒 deadline。
+- 数据状态：`fresh`、`last-good`、`stale`、`error`、`unavailable`。
+- 置信度：`live`、`recent`、`stale`、`unknown`。
 
-- Git UI hooks: `src/features/git/hooks/*`
-- Git panel components: `src/features/git/components/*`
-- Branch workflows: `src/features/git/hooks/useGitBranches.ts`, `src/features/git/hooks/useBranchSwitcher.ts`
+任何时间窗口缺失都必须保持未知。不要把 unknown 转为 0，也不要按产品印象添加
+5h/weekly 固定卡片。
 
-### Prompts
+## 测试入口
 
-- Prompt UI and workflow: `src/features/prompts/components/PromptPanel.tsx`, `src/features/prompts/hooks/useCustomPrompts.ts`
+| 覆盖点 | 文件 |
+| --- | --- |
+| context 计算 | `src/monitor/context.test.ts` |
+| 配额/快照归一化 | `src/monitor/normalize.test.ts` |
+| 倒计时与 reset | `src/monitor/time.test.ts` |
+| Tauri service 边界 | `src/monitor/service.test.ts` |
+| Dashboard 行为/渲染 | `src/monitor/MonitorDashboard.test.tsx` |
+| RPC 白名单、敏感事件过滤 | `src-tauri/src/monitor/app_server.rs` 内测试 |
+| 动态 quota 映射 | `src-tauri/src/monitor/quota.rs` 内测试 |
+| session 路径/字段/上限 | `src-tauri/src/monitor/session.rs` 内测试 |
+| manager 状态映射 | `src-tauri/src/monitor/manager.rs` 内测试 |
 
-## Backend App (Tauri) Navigation
+## 常用命令
 
-- Command registry (what frontend can invoke): `src-tauri/src/lib.rs`
-- Codex adapters: `src-tauri/src/codex/mod.rs`
-- Workspace/worktree adapters: `src-tauri/src/workspaces/commands.rs`
-- Git adapters: `src-tauri/src/git/mod.rs`
-- Settings adapters: `src-tauri/src/settings/mod.rs`
-- Prompts adapters: `src-tauri/src/prompts.rs`
-- File adapters: `src-tauri/src/files/mod.rs`
-- Event emission implementation: `src-tauri/src/event_sink.rs`
-- Event payload definitions: `src-tauri/src/backend/events.rs`
+```powershell
+npm run doctor:strict
+npm run typecheck
+npm run lint
+npm run test
+npm run tauri:dev:win
+npm run tauri:build:win
+```
 
-## Daemon Navigation
+Rust 变更还要运行：
 
-- Daemon entrypoint and state/wiring: `src-tauri/src/bin/codex_monitor_daemon.rs`
-- Daemon lifecycle CLI (headless start/stop/status): `src-tauri/src/bin/codex_monitor_daemonctl.rs`
-- Daemon JSON-RPC dispatcher/router: `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`
-- Daemon domain handlers: `src-tauri/src/bin/codex_monitor_daemon/rpc/*`
-- Daemon transport: `src-tauri/src/bin/codex_monitor_daemon/transport.rs`
+```powershell
+Push-Location src-tauri
+cargo test --lib
+cargo check
+Pop-Location
+```
 
-When adding a new method, keep method names and payload shape aligned with `src/services/tauri.ts` and app commands in `src-tauri/src/lib.rs`.
-
-## Shared Cores (Source of Truth)
-
-All cross-runtime domain behavior belongs in `src-tauri/src/shared/*`:
-
-- Codex threads/approvals/account/skills/config: `src-tauri/src/shared/codex_core.rs`
-- Codex helper commands: `src-tauri/src/shared/codex_aux_core.rs`
-- Codex update/version helpers: `src-tauri/src/shared/codex_update_core.rs`
-- Workspaces/worktrees: `src-tauri/src/shared/workspaces_core.rs`, `src-tauri/src/shared/workspaces_core/*`, `src-tauri/src/shared/worktree_core.rs`
-- Settings model/update: `src-tauri/src/shared/settings_core.rs`
-- Files read/write: `src-tauri/src/shared/files_core.rs`
-- Git and GitHub logic: `src-tauri/src/shared/git_core.rs`, `src-tauri/src/shared/git_ui_core.rs`, `src-tauri/src/shared/git_ui_core/*`
-- Prompts CRUD/listing: `src-tauri/src/shared/prompts_core.rs`
-- Usage snapshot and aggregation: `src-tauri/src/shared/local_usage_core.rs`
-- Process helpers: `src-tauri/src/shared/process_core.rs`
-
-## Events Map (Backend -> Frontend)
-
-- Backend emits through sink: `src-tauri/src/event_sink.rs`
-- App-server event name: `app-server-event`
-- Terminal event names: `terminal-output`, `terminal-exit`
-- Frontend fanout hubs: `src/services/events.ts`
-- Frontend routing into thread state: `src/features/app/hooks/useAppServerEvents.ts` -> thread hooks/reducer under `src/features/threads/hooks/*`
-
-If event payload format changes, update parser/guards first in `src/utils/appServerEvents.ts`.
-
-## Type Contract Files
-
-Keep Rust and TypeScript contracts in sync:
-
-- Rust backend types: `src-tauri/src/types.rs`
-- Frontend types: `src/types.ts`
-
-This is required for settings, workspace metadata, app-server payload handling, and RPC response decoding.
+协议变化必须同时更新
+`docs/app-server-events.md` 和
+`.codex/skills/app-server-events-sync/references/quick-commands.md`。

@@ -2,21 +2,23 @@
   "app": {
     "windows": [
       {
-        "title": "Codex Monitor",
-        "width": 1200,
-        "height": 700,
-        "minWidth": 360,
-        "minHeight": 600,
-        "dragDropEnabled": true,
-        "titleBarStyle": "Visible",
-        "hiddenTitle": false,
-        "transparent": true,
-        "devtools": true,
+        "title": "Codex 实时监控",
+        "width": 452,
+        "height": 548,
+        "minWidth": 430,
+        "minHeight": 430,
+        "maxWidth": 470,
+        "dragDropEnabled": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": false,
+        "devtools": false,
         "windowEffects": null
       }
     ]
   },
   "bundle": {
-    "createUpdaterArtifacts": true
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false
   }
 }

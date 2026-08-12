@@ -1,169 +1,132 @@
-# CodexMonitor Agent Guide
+# Codex Realtime Monitor Agent Guide
 
-All docs must be canonical, with no past commentary, only live state.
+All docs must be canonical: describe only the live Windows monitor, with no historical
+commentary or removed CodexMonitor subsystems.
 
 ## Scope
 
-This file is the agent contract for how to work in this repo.
-Detailed navigation/runbooks live in:
+This repository is a lightweight, Windows-only floating monitor for the locally installed
+Codex CLI. It was reduced from CodexMonitor commit
+`dd61b9abd37de5ded86e82b9fe8a83fd49d46fa5`.
 
-- `docs/codebase-map.md` (task-oriented file map: "if you need X, edit Y")
-- `docs/multi-agent-sync-runbook.md` (upstream `../Codex` sync checklist for multi-agent/config behavior)
-- `README.md` (setup, build, release, and broader project docs)
+- Frontend: React + Vite (`src/monitor/`)
+- Desktop backend: Tauri + Rust (`src-tauri/src/`)
+- Protocol: local `codex app-server` over stdio
+- Local fallback: bounded, read-only session JSONL scan
 
-## Project Snapshot
+Task-oriented navigation is in `docs/codebase-map.md`; protocol capability truth is in
+`docs/app-server-events.md`; setup/build/install instructions are in `README.md`.
 
-CodexMonitor is a Tauri app that orchestrates Codex agents across local workspaces.
+## Non-Negotiable Safety Rules
 
-- Frontend: React + Vite (`src/`)
-- Backend app: Tauri Rust process (`src-tauri/src/lib.rs`)
-- Backend daemon: JSON-RPC process (`src-tauri/src/bin/codex_monitor_daemon.rs`)
-- Shared backend source of truth: `src-tauri/src/shared/*`
+1. Never call a model or add `thread/start`, `turn/start`, `turn/steer`, resume, fork,
+   interrupt, tool, approval, command, filesystem-write, login, logout, or config-write flows.
+2. The business RPC whitelist must remain exactly:
+   - `account/read` with `refreshToken: false`
+   - `account/rateLimits/read`
+   - `thread/list`
+   - `thread/read`
+   - `model/list`
+3. Do not read `auth.json`, API keys, OAuth tokens, browser cookies, credential stores, or
+   environment secrets.
+4. Do not forward raw app-server JSON to the frontend. Add explicit Rust types and retain only
+   fields required by the monitor.
+5. Ignore server requests and notifications other than the six documented safe projections.
+6. Local session parsing may retain only IDs, cwd, thread name, model, timestamps and numeric
+   token/context fields. Never retain prompt, response, reasoning, tool, diff or instruction text.
+7. Unknown data is not zero. Missing quota windows remain absent; never synthesize a 5h or
+   weekly window.
 
-## Non-Negotiable Architecture Rules
+Any protocol behavior change requires updating `docs/app-server-events.md` and its tests in the
+same change.
 
-1. Put shared/domain backend logic in `src-tauri/src/shared/*` first.
-2. Keep app and daemon as thin adapters around shared cores.
-3. Do not duplicate logic between app and daemon.
-4. Keep JSON-RPC method names and payload shapes stable unless intentionally changing contracts.
-5. Keep frontend IPC contracts in sync with backend command surfaces.
+## Architecture Rules
 
-## Backend Routing Rules
+- Keep `src-tauri/src/lib.rs` as a thin Tauri setup/IPC adapter.
+- Put connection, refresh and snapshot orchestration in `src-tauri/src/monitor/manager.rs`.
+- Put all app-server wire behavior and filtering in `src-tauri/src/monitor/app_server.rs`.
+- Put quota normalization in `src-tauri/src/monitor/quota.rs`.
+- Put bounded local session and read-only Git logic in `src-tauri/src/monitor/session.rs`.
+- Keep all Tauri calls in `src/monitor/service.ts`; components receive typed snapshots.
+- Normalize every IPC/event payload at `src/monitor/normalize.ts` before rendering.
+- Use existing CSS variables and Lucide icons. Preserve the compact floating-window layout.
 
-For backend behavior changes, follow this order:
+Do not reintroduce daemon, remote workspace, agent orchestration, terminal, dictation, Whisper,
+mobile, updater, telemetry or platform-specific code for macOS/Linux.
 
-1. Shared core (`src-tauri/src/shared/*`) when behavior is cross-runtime.
-2. App adapter and Tauri command surface (`src-tauri/src/lib.rs` + adapter module).
-3. Frontend IPC wrapper (`src/services/tauri.ts`).
-4. Daemon RPC surface (`src-tauri/src/bin/codex_monitor_daemon/rpc.rs` + `rpc/*`).
+## Supported Event Projection
 
-If you add a backend command, update all relevant layers and tests.
+Only these app-server notifications may cross into monitor state:
 
-## Frontend Routing Rules
+- `account/rateLimits/updated`
+- `thread/tokenUsage/updated`
+- `thread/status/changed`
+- `turn/started`
+- `turn/completed`
+- `thread/name/updated`
 
-- Keep `src/App.tsx` as composition/wiring root.
-- Move stateful orchestration into:
-  - `src/features/app/hooks/*`
-  - `src/features/app/bootstrap/*`
-  - `src/features/app/orchestration/*`
-- Keep presentational UI in feature components.
-- Keep Tauri calls in `src/services/tauri.ts` only.
-- Keep event subscription fanout in `src/services/events.ts`.
+Connection/disconnection are internal transport events. Content delta, raw item, server request
+and approval payloads remain ignored.
 
-## Import Aliases
+## Frontend Contract
 
-Use project aliases for frontend imports:
+The only frontend event is `monitor://snapshot`. The only Tauri commands are:
 
-- `@/*` -> `src/*`
-- `@app/*` -> `src/features/app/*`
-- `@settings/*` -> `src/features/settings/*`
-- `@threads/*` -> `src/features/threads/*`
-- `@services/*` -> `src/services/*`
-- `@utils/*` -> `src/utils/*`
+- `monitor_get_snapshot`
+- `monitor_refresh`
+- `monitor_set_always_on_top`
+- `monitor_hide_to_tray`
+- `monitor_minimize`
+- `monitor_quit`
 
-## Key File Anchors
+Do not add a generic invoke or method parameter that could bypass the Rust allowlist.
 
-- Frontend composition root: `src/App.tsx`
-- Frontend IPC wrapper: `src/services/tauri.ts`
-- Frontend event hub: `src/services/events.ts`
-- App command registry: `src-tauri/src/lib.rs`
-- Daemon entrypoint: `src-tauri/src/bin/codex_monitor_daemon.rs`
-- Daemon RPC router: `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`
-- Shared workspaces core: `src-tauri/src/shared/workspaces_core.rs` + `src-tauri/src/shared/workspaces_core/*`
-- Shared git UI core: `src-tauri/src/shared/git_ui_core.rs` + `src-tauri/src/shared/git_ui_core/*`
-- Threads reducer entrypoint: `src/features/threads/hooks/useThreadsReducer.ts`
-- Threads reducer slices: `src/features/threads/hooks/threadReducer/*`
+## Key Files
 
-For broader path maps, use `docs/codebase-map.md`.
-
-## Thread Hierarchy Invariants
-
-- `setThreads` reconciliation must preserve incoming order while retaining required local anchors (active/processing/ancestor summaries) when payloads are partial.
-- Never resurrect hidden threads during reconciliation (`hiddenThreadIdsByWorkspace` still wins).
-- `useThreadRows` renders children under parents only when parent summaries are present in the visible list; missing parent summaries will promote children to roots.
-
-## Follow-up Behavior Map
-
-For Queue vs Steer follow-up behavior, start here:
-
-- Settings model + defaults: `src/types.ts`, `src/features/settings/hooks/useAppSettings.ts`
-- Settings persistence/migration: `src-tauri/src/types.rs`, `src-tauri/src/storage.rs`
-- Composer runtime behavior: `src/features/composer/components/Composer.tsx`
-- Send intent routing: `src/features/threads/hooks/useQueuedSend.ts`, `src/features/threads/hooks/useThreadMessaging.ts`
-- App/layout wiring: `src/features/app/hooks/useComposerController.ts`, `src/features/layout/hooks/layoutNodes/buildPrimaryNodes.tsx`, `src/App.tsx`
-
-## App/Daemon Parity Checklist
-
-When changing backend behavior that can run remotely:
-
-1. Shared core logic updated (or explicitly app-only/daemon-only).
-2. App surface updated (`src-tauri/src/lib.rs` + adapter).
-3. Frontend IPC updated (`src/services/tauri.ts`) when needed.
-4. Daemon RPC updated (`rpc.rs` + `rpc/*`) when needed.
-5. Contract/test coverage updated.
-
-## Design System Rule (High-Level)
-
-Use existing design-system primitives and tokens for shared shell chrome.
-Do not reintroduce duplicated modal/toast/panel/popover shell styling in feature CSS.
-
-(See existing DS files and lint guardrails for implementation details.)
-
-## Safety and Git Behavior
-
-- Prefer safe git operations (`status`, `diff`, `log`).
-- Do not reset/revert unrelated user changes.
-- If unrelated changes appear, continue focusing on owned files unless they block correctness.
-- If conflicts impact correctness, call them out and choose the safest path.
-- Fix root cause, not band-aids.
+- Frontend entry: `src/main.tsx`
+- UI composition: `src/monitor/MonitorApp.tsx`
+- Dashboard: `src/monitor/MonitorDashboard.tsx`
+- Frontend transport: `src/monitor/service.ts`
+- Frontend contracts: `src/monitor/types.ts`, `src/monitor/normalize.ts`
+- Tauri entry/registry: `src-tauri/src/lib.rs`
+- Read-only app-server: `src-tauri/src/monitor/app_server.rs`
+- Snapshot manager: `src-tauri/src/monitor/manager.rs`
+- Session reader: `src-tauri/src/monitor/session.rs`
+- Windows tray: `src-tauri/src/monitor/tray.rs`
+- Protocol matrix: `docs/app-server-events.md`
 
 ## Validation Matrix
 
-Run validations based on touched areas:
+Always run:
 
-- Always: `npm run typecheck`
-- Frontend behavior/state/hooks/components: `npm run test`
-- Rust backend changes: `cd src-tauri && cargo check`
-- Use targeted tests for touched modules before full-suite runs when iterating.
-
-## Quick Runbook
-
-Core local commands (keep these inline for daily use):
-
-```bash
-npm install
-npm run doctor:strict
-npm run tauri:dev
-npm run test
+```powershell
 npm run typecheck
-cd src-tauri && cargo check
+npm run lint
+npm run test
 ```
 
-Release build:
+For Rust/backend/config changes, also run:
 
-```bash
-npm run tauri:build
+```powershell
+Push-Location src-tauri
+cargo test --lib
+cargo check
+Pop-Location
 ```
 
-Focused test runs:
+For release or Tauri shell changes, run:
 
-```bash
-npm run test -- <path-to-test-file>
+```powershell
+npm run doctor:strict
+npm run tauri:build:win
 ```
 
-## Hotspots
+The NSIS installer is emitted under `src-tauri/target/release/bundle/nsis/`.
 
-Use extra care in high-churn/high-complexity files:
+## Safety and Git Behavior
 
-- `src/App.tsx`
-- `src/features/settings/components/SettingsView.tsx`
-- `src/features/threads/hooks/useThreadsReducer.ts`
-- `src-tauri/src/shared/git_ui_core.rs`
-- `src-tauri/src/shared/workspaces_core.rs`
-- `src-tauri/src/bin/codex_monitor_daemon/rpc.rs`
-
-## Canonical References
-
-- Task-oriented code map: `docs/codebase-map.md`
-- Multi-agent upstream sync runbook: `docs/multi-agent-sync-runbook.md`
-- Setup/build/release/test commands: `README.md`
+- Preserve unrelated user changes in a dirty worktree.
+- Prefer `git status --short`, `git diff --stat` and targeted diffs.
+- Do not reset, clean, force-push, commit or push unless explicitly requested.
+- Keep subprocesses hidden on Windows and terminate the app-server process tree on shutdown.
+- Fix the source boundary rather than masking unsafe or unknown data in the UI.

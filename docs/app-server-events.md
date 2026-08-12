@@ -1,325 +1,174 @@
-# App-Server Events Reference (Codex `19702e190ebf16f789617ca5f16bfc373c238fe7`)
+# Codex app-server 能力矩阵（CLI 0.140.0，2026-08-12）
 
-This document helps agents quickly answer:
-- Which app-server events CodexMonitor supports right now.
-- Which app-server requests CodexMonitor sends right now.
-- Where to look in CodexMonitor to add support.
-- Where to look in `../Codex` to compare event lists and find emitters.
+本文档是 Codex 实时监控的 canonical 协议清单。实现入口是
+`src-tauri/src/monitor/app_server.rs`；任何请求白名单、通知投影或协议字段变化都必须
+同步更新本文档和对应测试。
 
-When updating this document:
-1. Fetch latest refs with `git -C ../Codex fetch --all --prune`.
-2. Update the Codex hash in the title using `git -C ../Codex rev-parse origin/main`.
-3. Compare Codex events vs CodexMonitor routing.
-4. Compare Codex client request methods vs CodexMonitor outgoing request methods.
-5. Compare Codex server request methods vs CodexMonitor inbound request handling.
-6. Update supported and missing lists below.
+## 协议来源
 
-Related project skill:
-- `.codex/skills/app-server-events-sync/SKILL.md`
+当前基线来自本机 `codex-cli 0.140.0` 的官方生成器实测，不是根据旧项目代码或
+记忆推测：
 
-## Where To Look In CodexMonitor
+```powershell
+codex --version
+codex app-server generate-ts --experimental --out $env:TEMP\codex-app-server-ts
+codex app-server generate-json-schema --experimental --out $env:TEMP\codex-app-server-schema
+```
 
-Primary app-server event source of truth (methods + typed parsing helpers):
-- `src/utils/appServerEvents.ts`
+核对日期为 2026-08-12。该版本生成结果包含：
 
-Primary event router:
-- `src/features/app/hooks/useAppServerEvents.ts`
+- 120 个 client request method；
+- 1 个 client notification method；
+- 67 个 server notification method；
+- 10 个 server request method。
 
-Event handler composition:
-- `src/features/threads/hooks/useThreadEventHandlers.ts`
+本仓库不依赖一个相邻的 `../Codex` 源码副本。更新基线时应重新运行两条生成命令，
+以生成结果为准。
 
-Thread/turn/item handlers:
-- `src/features/threads/hooks/useThreadTurnEvents.ts`
-- `src/features/threads/hooks/useThreadItemEvents.ts`
-- `src/features/threads/hooks/useThreadApprovalEvents.ts`
-- `src/features/threads/hooks/useThreadUserInputEvents.ts`
-- `src/features/skills/hooks/useSkills.ts`
+## 传输协议
 
-State updates:
-- `src/features/threads/hooks/useThreadsReducer.ts`
+- 子进程：本机 `codex app-server`。
+- 传输：stdin/stdout，每行一个 JSON 对象。
+- 请求形状：`{ "id": number, "method": string, "params"?: object }`；不添加
+  `jsonrpc` 字段。
+- 握手：先发 `initialize`，capability 为 `experimentalApi: true`；成功后发
+  `initialized` notification。
+- 请求超时：初始化 15 秒，普通读取 30 秒；启动前 Codex 检查 5 秒。
+- stdout 非法 JSON、EOF、读写失败、请求超时或主动退出会转换成内部断线状态并清理
+  子进程；后台随后按 30 秒退避建立全新连接。
 
-Item normalization / display shaping:
-- `src/utils/threadItems.ts`
+## Client requests（监控器发往 app-server）
 
-UI rendering of items:
-- `src/features/messages/components/Messages.tsx`
+| Method | 状态 | 参数/用途 |
+| --- | --- | --- |
+| `initialize` | 生命周期支持 | 仅启动握手；不是业务读取接口 |
+| `account/read` | 允许、定期使用 | 始终发送 `{ "refreshToken": false }`，只判断读取是否成功 |
+| `account/rateLimits/read` | 允许、定期使用 | 获取真实配额窗口并投影为数值字段 |
+| `thread/list` | 允许、当前不自动调用 | 预留的只读线程发现能力 |
+| `thread/read` | 允许、当前不自动调用 | 必须提供非空 `threadId` |
+| `model/list` | 允许、当前不自动调用 | 预留的只读模型元数据能力 |
 
-Primary outgoing request layer:
-- `src/services/tauri.ts`
-- `src-tauri/src/shared/codex_core.rs`
-- `src-tauri/src/codex/mod.rs`
-- `src-tauri/src/bin/codex_monitor_daemon.rs`
+传输层白名单只包含后五个业务 method。`initialize` 只能由启动流程调用，前端无法
+指定 method，也没有通用 RPC IPC。
 
-## Supported Notifications (Codex v2)
+生成协议中的其余 114 个 client request 全部拒绝。该规则包括所有写入、执行、
+登录和交互方法，例如：
 
-These are the current Codex v2 `ServerNotification` methods that CodexMonitor
-supports in `src/utils/appServerEvents.ts` (`SUPPORTED_APP_SERVER_METHODS`) and
-then either routes in `useAppServerEvents.ts` or handles in feature-specific
-subscriptions.
+- `thread/start`、`thread/resume`、`thread/fork`、`thread/archive`、
+  `thread/delete`、`thread/name/set`、`thread/settings/update`；
+- `turn/start`、`turn/steer`、`turn/interrupt`、`review/start`；
+- `command/exec`、`process/spawn`、`fs/writeFile`、`fs/remove`；
+- `config/value/write`、`config/batchWrite`、`plugin/install`；
+- `account/login/start`、`account/logout`、`account/sendAddCreditsNudgeEmail`；
+- realtime、remote-control、approval、tool-call、feedback 和 sandbox setup 方法。
 
-- `account/login/completed`
-- `account/rateLimits/updated`
-- `account/updated`
-- `app/list/updated`
-- `error`
-- `hook/completed`
-- `hook/started`
-- `item/agentMessage/delta`
-- `item/commandExecution/outputDelta`
-- `item/commandExecution/terminalInteraction`
-- `item/completed`
-- `item/fileChange/outputDelta`
-- `item/plan/delta`
-- `item/reasoning/summaryPartAdded`
-- `item/reasoning/summaryTextDelta`
-- `item/reasoning/textDelta`
-- `item/started`
-- `thread/archived`
-- `thread/closed`
-- `thread/name/updated`
-- `thread/started`
-- `thread/status/changed`
-- `thread/tokenUsage/updated`
-- `thread/unarchived`
-- `turn/completed`
-- `turn/diff/updated`
-- `turn/plan/updated`
-- `turn/started`
+拒绝是 fail-closed：不在 `READ_ONLY_METHODS` 常量中的业务 method 无法写入
+app-server stdin。
 
-## Additional Stream Methods Handled In CodexMonitor
+## Client notifications
 
-These arrive on the same frontend event stream but are not Codex v2
-`ServerNotification` methods:
+| Method | 状态 | 用途 |
+| --- | --- | --- |
+| `initialized` | 生命周期支持 | `initialize` 成功后发送一次 |
 
-- approval requests ending in `requestApproval`, including
-  `item/commandExecution/requestApproval`,
-  `item/fileChange/requestApproval`, and
-  `item/permissions/requestApproval`, via suffix match in
-  `isApprovalRequestMethod(method)`
-- `item/tool/requestUserInput` (a Codex v2 server request, not a notification)
-- `codex/backgroundThread` (CodexMonitor synthetic bridge event)
-- `codex/connected` (CodexMonitor synthetic bridge event)
-- `codex/event/skills_update_available` (handled via
-  `isSkillsUpdateAvailableEvent(...)` in `useSkills.ts`)
+没有其他 client notification。
 
-## Conversation Compaction Signals (Codex v2)
+## Server notifications（app-server 发往监控器）
 
-Codex currently exposes two compaction signals:
+67 个生成 notification 中只接受以下六类。解析器把它们转换成固定 Rust 类型，
+无法携带任意 JSON：
 
-- Preferred: `item/started` + `item/completed` with `item.type = "contextCompaction"` (`ThreadItem::ContextCompaction`).
-- Deprecated: `thread/compacted` (`ContextCompactedNotification`).
+| Method | 状态 | 保留字段 |
+| --- | --- | --- |
+| `account/rateLimits/updated` | 支持 | plan type；窗口的 limit id/name、source、used percent、duration、reset time |
+| `thread/tokenUsage/updated` | 支持 | thread id；total/last token 数字；model context window |
+| `thread/status/changed` | 支持 | thread id、status |
+| `turn/started` | 支持 | thread id、turn id、status |
+| `turn/completed` | 支持 | thread id、turn id、status |
+| `thread/name/updated` | 支持 | thread id、thread name |
 
-CodexMonitor status:
+连接建立/断开也会形成内部 typed transport event，但它们不是 app-server 的
+server notification。
 
-- It routes `item/started` and `item/completed`, so the preferred signal reaches the frontend event layer.
-- It renders/stores `contextCompaction` items via the normal item lifecycle.
-- It no longer routes deprecated `thread/compacted`.
+其余 61 个 server notification 全部忽略。默认忽略规则覆盖：
 
-## Missing Events (Codex v2 Notifications)
+- 所有消息、推理、计划、音频、transcript、命令输出和 patch delta；
+- `item/started`、`item/completed` 的原始 item；
+- tool/MCP 进度、hook、warning/error、config、plugin/app、filesystem、process；
+- realtime、remote-control、thread 生命周期和其他未来新增通知。
 
-Compared against Codex app-server protocol v2 notifications, the following
-events are currently not routed:
+典型的敏感内容方法如 `item/agentMessage/delta`、
+`item/reasoning/textDelta`、`item/reasoning/summaryTextDelta`、
+`item/commandExecution/outputDelta`、`item/fileChange/patchUpdated` 和
+`rawResponseItem/completed` 均不会进入监控快照或前端事件。新增 method 在显式加入
+六类投影前仍然被忽略。
 
-- `configWarning`
-- `command/exec/outputDelta`
-- `deprecationNotice`
-- `fuzzyFileSearch/sessionCompleted`
-- `fuzzyFileSearch/sessionUpdated`
-- `item/mcpToolCall/progress`
-- `item/autoApprovalReview/completed`
-- `item/autoApprovalReview/started`
-- `mcpServer/oauthLogin/completed`
-- `mcpServer/startupStatus/updated`
-- `model/rerouted`
-- `rawResponseItem/completed`
-- `serverRequest/resolved`
-- `skills/changed`
-- `thread/compacted` (deprecated; intentionally not routed)
-- `thread/realtime/closed`
-- `thread/realtime/error`
-- `thread/realtime/itemAdded`
-- `thread/realtime/outputAudio/delta`
-- `thread/realtime/started`
-- `thread/realtime/transcriptUpdated`
-- `windows/worldWritableWarning`
-- `windowsSandbox/setupCompleted`
+## Server requests（app-server 发往监控器并带 id）
 
-## Supported Requests (CodexMonitor -> App-Server, v2)
-
-These are v2 request methods CodexMonitor currently sends to Codex app-server:
-
-- `thread/start`
-- `thread/resume`
-- `thread/fork`
-- `thread/list`
-- `thread/archive`
-- `thread/compact/start`
-- `thread/name/set`
-- `turn/start`
-- `turn/steer` (used for explicit steer follow-ups while a turn is active)
-- `turn/interrupt`
-- `review/start`
-- `model/list`
-- `experimentalFeature/list`
-- `collaborationMode/list`
-- `mcpServerStatus/list`
-- `account/login/start`
-- `account/login/cancel`
-- `account/rateLimits/read`
-- `account/read`
-- `skills/list`
-- `app/list`
-
-Notes:
-- `turn/start` now forwards the optional `serviceTier` override (`"fast"` for `/fast`, `null` for default/off) alongside `model`, `effort`, and `collaborationMode`.
-
-## Missing Client Requests (Codex v2 ClientRequest Methods)
-
-Compared against Codex v2 request methods, CodexMonitor currently does not send:
-
-- `account/logout`
-- `command/exec`
-- `command/exec/resize`
-- `command/exec/terminate`
-- `command/exec/write`
-- `config/batchWrite`
-- `config/mcpServer/reload`
-- `config/read`
-- `config/value/write`
-- `configRequirements/read`
-- `externalAgentConfig/detect`
-- `externalAgentConfig/import`
-- `feedback/upload`
-- `fs/copy`
-- `fs/createDirectory`
-- `fs/getMetadata`
-- `fs/readDirectory`
-- `fs/readFile`
-- `fs/remove`
-- `fs/writeFile`
-- `fuzzyFileSearch/sessionStart`
-- `fuzzyFileSearch/sessionStop`
-- `fuzzyFileSearch/sessionUpdate`
-- `mcpServer/oauth/login`
-- `mock/experimentalMethod`
-- `plugin/install`
-- `plugin/list`
-- `plugin/read`
-- `plugin/uninstall`
-- `skills/config/write`
-- `thread/backgroundTerminals/clean`
-- `thread/decrement_elicitation`
-- `thread/increment_elicitation`
-- `thread/loaded/list`
-- `thread/metadata/update`
-- `thread/read`
-- `thread/realtime/appendAudio`
-- `thread/realtime/appendText`
-- `thread/realtime/start`
-- `thread/realtime/stop`
-- `thread/rollback`
-- `thread/shellCommand`
-- `thread/unarchive`
-- `thread/unsubscribe`
-- `windowsSandbox/setupStart`
-
-## Server Requests (App-Server -> CodexMonitor, v2)
-
-Supported server requests:
+全部 10 个生成的 server request 都不支持、不响应并直接忽略：
 
 - `item/commandExecution/requestApproval`
 - `item/fileChange/requestApproval`
-- `item/permissions/requestApproval`
 - `item/tool/requestUserInput`
-
-Missing server requests:
-
+- `item/permissions/requestApproval`
 - `item/tool/call`
-- `account/chatgptAuthTokens/refresh`
 - `mcpServer/elicitation/request`
+- `account/chatgptAuthTokens/refresh`
+- `attestation/generate`
+- `applyPatchApproval`
+- `execCommandApproval`
 
-## Where To Look In ../Codex
+路由器先检查带 `id` 的消息：只有与本进程已发请求匹配且含 `result`/`error` 的 reply
+会被接收；app-server 主动发起的 request 不会被当成 notification 投影。
 
-Start here for the authoritative v2 notification list:
-- `../Codex/codex-rs/app-server-protocol/src/protocol/common.rs`
+## 响应与前端边界
 
-Useful follow-ups:
-- Notification payload types:
-  - `../Codex/codex-rs/app-server-protocol/src/protocol/v2.rs`
-- Emitters / wiring from core events to server notifications:
-  - `../Codex/codex-rs/app-server/src/bespoke_event_handling.rs`
-- Human-readable protocol notes:
-  - `../Codex/codex-rs/app-server/README.md`
+- `account/read` 的原始 result 不记录、不打印、不发往前端；仅把 account 是否为空
+  投影成登录状态，并设置成功/失败诊断。
+- `account/rateLimits/read` 的 result 只保留配额窗口的数值/标签字段。
+- `thread/list`、`thread/read` 和 `model/list` 当前没有前端 IPC，也不参与周期刷新。
+- Tauri 只广播 `monitor://snapshot`；不存在 app-server raw-event 广播。
+- 前端只能调用：`monitor_get_snapshot`、`monitor_refresh`、
+  `monitor_set_always_on_top`、`monitor_hide_to_tray`、`monitor_minimize`、
+  `monitor_quit`。
 
-## Quick Comparison Workflow
+## 配额语义
 
-Use this workflow to update the lists above:
+- primary、secondary 和 named 窗口按返回值动态归一化。
+- `remainingPercent = clamp(100 - usedPercent, 0, 100)`。
+- duration 与 reset 缺失时保持 unknown，不补 0。
+- `resetsAt` 接受秒或毫秒时间戳，并归一化为毫秒。
+- 实测 Team 账号只返回 `primary` 10080 分钟窗口且 `secondary = null`；因此界面只
+  显示 weekly，不伪造 300 分钟/5h 窗口。
 
-1. Get the current Codex hash:
-   - `git -C ../Codex fetch --all --prune && git -C ../Codex rev-parse origin/main`
-2. List Codex v2 notification methods:
-   - `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/common.rs | awk '/server_notification_definitions! \\{/,/client_notification_definitions! \\{/' | rg -N -o '=>\\s*\"[^\"]+\"|rename = \"[^\"]+\"' | sed -E 's/.*\"([^\"]+)\".*/\\1/' | sort -u`
-3. List CodexMonitor routed methods:
-   - `rg -n \"SUPPORTED_APP_SERVER_METHODS\" src/utils/appServerEvents.ts`
-4. Update the Supported and Missing sections.
+## 本地 session 补充源
 
-## Quick Request Comparison Workflow
+app-server 通知之外，`src-tauri/src/monitor/session.rs` 只读
+`sessions`/`archived_sessions` JSONL。它不保留消息正文，只提取 session/turn context
+结构字段与 `token_count.info` 数字。首个 `session_meta.payload.id` 是 canonical ID，
+仅在其缺失时才回退 thread/session ID；后续 fork metadata 不得覆盖。Context 使用量
+按 CodexMonitor 既有语义优先取 `last_token_usage`，只在它缺失时回退累计
+`total_token_usage`，避免把整条任务生命周期累计量误当成当前上下文。该来源的
+confidence 会显示为 recent/stale/unknown；archived session 始终是 stale/unknown，
+不能冒充活跃会话或 app-server live 数据。
 
-Use this workflow to update request support lists:
+## 更新检查表
 
-1. Get the current Codex hash:
-   - `git -C ../Codex fetch --all --prune && git -C ../Codex rev-parse origin/main`
-2. List Codex client request methods:
-   - `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/common.rs | awk '/client_request_definitions! \\{/,/\\/\\/\\/ DEPRECATED APIs below/' | rg -N -o '=>\\s*\"[^\"]+\"\\s*\\{' | sed -E 's/.*\"([^\"]+)\".*/\\1/' | sort -u`
-3. List Codex server request methods:
-   - `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/common.rs | awk '/server_request_definitions! \\{/,/\\/\\/\\/ DEPRECATED APIs below/' | rg -N -o '=>\\s*\"[^\"]+\"\\s*\\{' | sed -E 's/.*\"([^\"]+)\".*/\\1/' | sort -u`
-4. List CodexMonitor outgoing requests:
-   - `perl -0777 -ne 'while(/send_request_for_workspace\\(\\s*&[^,]+\\s*,\\s*\"([^\"]+)\"/g){print \"$1\\n\"}' src-tauri/src/shared/codex_core.rs | sort -u`
-5. Update the Supported Requests, Missing Client Requests, and Server Requests sections.
+1. 记录新的 `codex --version` 和核对日期。
+2. 用 `--experimental` 重新生成 TypeScript 与 JSON Schema。
+3. 对比生成的 `ClientRequest.ts`、`ClientNotification.ts`、
+   `ServerNotification.ts`、`ServerRequest.ts`。
+4. 确认 `READ_ONLY_METHODS` 仍只有五项，`account/read` 仍为
+   `refreshToken: false`。
+5. 只有在产品确需新结构字段时才新增 typed 投影；不要转发原始 params/result。
+6. 更新本能力矩阵的版本、数量、support/ignored 条目。
+7. 运行：
 
-## Schema Drift Workflow (Best)
-
-Use this when the method list is unchanged but behavior looks off.
-
-1. Confirm the current Codex hash:
-   - `git -C ../Codex fetch --all --prune && git -C ../Codex rev-parse origin/main`
-2. Inspect the authoritative notification structs:
-   - `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/v2.rs | rg -n \"struct .*Notification\"`
-3. For a specific method, jump to its struct definition:
-   - Example: `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/v2.rs | rg -n \"struct TurnPlanUpdatedNotification|struct ThreadTokenUsageUpdatedNotification|struct AccountRateLimitsUpdatedNotification|struct ItemStartedNotification|struct ItemCompletedNotification\"`
-4. Compare payload shapes to the router expectations:
-   - Parser/source of truth: `src/utils/appServerEvents.ts`
-   - Router: `src/features/app/hooks/useAppServerEvents.ts`
-   - Turn/plan/token/rate-limit normalization: `src/features/threads/utils/threadNormalize.ts`
-   - Item shaping for display: `src/utils/threadItems.ts`
-5. Verify the ThreadItem schema (many UI issues start here):
-   - `git -C ../Codex show origin/main:codex-rs/app-server-protocol/src/protocol/v2.rs | rg -n \"enum ThreadItem|CommandExecution|FileChange|McpToolCall|EnteredReviewMode|ExitedReviewMode|ContextCompaction\"`
-6. Check for camelCase vs snake_case mismatches:
-   - The protocol uses `#[serde(rename_all = \"camelCase\")]`, but fields are often declared in snake_case.
-   - CodexMonitor generally defends against this by checking both forms (for example in `threadNormalize.ts` and `useAppServerEvents.ts`), while centralizing method/type parsing in `appServerEvents.ts`.
-7. If a schema change is found, fix it at the edges first:
-   - Prefer updating `src/utils/appServerEvents.ts`, `useAppServerEvents.ts`, and `threadNormalize.ts` rather than spreading conditionals into components.
-
-## Notes
-
-- Not all missing events must be surfaced in the conversation view; some may
-  be better as toasts, settings warnings, or debug-only entries.
-- For conversation view changes, prefer:
-  - Add method/type support in `src/utils/appServerEvents.ts`
-  - Route in `useAppServerEvents.ts`
-  - Handle in `useThreadTurnEvents.ts` or `useThreadItemEvents.ts`
-  - Update state in `useThreadsReducer.ts`
-  - Render in `Messages.tsx`
-- `turn/diff/updated` is now fully wired:
-  - Routed in `useAppServerEvents.ts`
-  - Handled in `useThreadTurnEvents.ts` / `useThreadEventHandlers.ts`
-  - Stored in `useThreadsReducer.ts` (`turnDiffByThread`)
-  - Exposed by `useThreads.ts` for UI consumers
-- Steering behavior while a turn is processing:
-  - CodexMonitor attempts `turn/steer` only when steer capability is enabled, the thread is processing, and an active turn id exists.
-  - If `turn/steer` fails, CodexMonitor does not fall back to `turn/start`; it clears stale processing/turn state when applicable, surfaces an error, and returns `steer_failed`.
-  - Local queue fallback on `steer_failed` is handled in the composer queued-send flow (`useQueuedSend`), not by all direct `sendUserMessageToThread` callers.
-- Feature toggles in Settings:
-  - `experimentalFeature/list` is an app-server request.
-  - Toggle writes use local/daemon command surfaces (`set_codex_feature_flag` and app settings update),
-    which write `config.toml`; they are not app-server `ClientRequest` methods.
+```powershell
+npm run typecheck
+npm run test
+Push-Location src-tauri
+cargo test --lib
+cargo check
+Pop-Location
+```

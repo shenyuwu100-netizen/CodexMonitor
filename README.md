@@ -1,318 +1,146 @@
-# CodexMonitor
+# Codex 实时监控
 
-[![gitcgr](https://gitcgr.com/badge/Dimillian/CodexMonitor.svg)](https://gitcgr.com/Dimillian/CodexMonitor)
+一个轻量、Windows-only 的 Codex 桌面悬浮监控器。项目基于
+[CodexMonitor](https://github.com/Dimillian/CodexMonitor) `dd61b9abd37de5ded86e82b9fe8a83fd49d46fa5`
+精简改造，保留其 Tauri + React 基础，不是从零重建。
 
-![CodexMonitor](screenshot.png)
+当前版本：`1.0.0`。
 
-CodexMonitor is a Tauri app for orchestrating multiple Codex agents across local workspaces. It provides a sidebar to manage projects, a home screen for quick actions, and a conversation view backed by the Codex app-server protocol.
+## 能看到什么
 
-## Features
+- Codex 配额的动态窗口、剩余比例和真实重置倒计时。
+- 当前线程的上下文占用、模型与活动状态。
+- 当前工作目录、Git 仓库与分支。
+- Tibo（`@thsottiaux`）公开动态中的额度重置确认或预告。
+- app-server 连接状态、最后成功 RPC、最后安全事件与数据新鲜度。
+- 无边框悬浮窗、始终置顶、最小化、托盘隐藏/恢复和退出。
 
-### Workspaces & Threads
+配额窗口完全由 Codex 返回的数据决定。若账号只返回 weekly 窗口，界面只显示
+weekly；不会补造不存在的 5h 窗口。缺失值显示为未知，不按 0 处理。临时断线时，
+运行期内已有数据会明确标记为 last-good/stale，而不会伪装成实时值。
 
-- Add and persist workspaces, group/sort them, and jump into recent agent activity from the home dashboard.
-- Spawn one `codex app-server` per workspace, resume threads, and track unread/running state.
-- Worktree and clone agents for isolated work; worktrees live under the app data directory (legacy `.codex-worktrees` supported).
-- Thread management: pin/rename/archive/copy, per-thread drafts, and stop/interrupt in-flight turns.
-- Optional remote backend (daemon) mode for running Codex on another machine.
-- Remote setup helpers for self-hosted connectivity (Tailscale detection/host bootstrap for TCP mode).
+## 安全边界
 
-### Composer & Agent Controls
+应用不调用模型，不启动、续写或修改任务，也不管理 Codex 登录或直连
+OpenAI/ChatGPT HTTP API。
 
-- Compose with image attachments (picker, drag/drop, paste) and configurable follow-up behavior (`Queue` vs `Steer` while a run is active).
-- Use `Shift+Cmd+Enter` (macOS) or `Shift+Ctrl+Enter` (Windows/Linux) to send the opposite follow-up action for a single message.
-- Autocomplete for skills (`$`), prompts (`/prompts:`), reviews (`/review`), and file paths (`@`).
-- Model picker, collaboration modes (when enabled), reasoning effort, access mode, and context usage ring.
-- Dictation with hold-to-talk shortcuts and live waveform (Whisper).
-- Render reasoning/tool/diff items and handle approval prompts.
+后端只启动本机 `codex app-server` 并通过 stdio 使用以下只读白名单：
 
-### Git & GitHub
+- `account/read`，固定参数 `{ "refreshToken": false }`
+- `account/rateLimits/read`
+- `thread/list`
+- `thread/read`
+- `model/list`
 
-- Diff stats, staged/unstaged file diffs, revert/stage controls, and commit log.
-- Branch list with checkout/create plus upstream ahead/behind counts.
-- GitHub Issues and Pull Requests via `gh` (lists, diffs, comments) and open commits/PRs in the browser.
-- PR composer: "Ask PR" to send PR context into a new agent thread.
+除初始化握手外，其他 app-server 请求在传输层被拒绝。前端没有任意 RPC 入口，
+只能调用六个 `monitor_*` 窗口/快照命令。应用不会读取 `auth.json`、浏览器
+Cookie、API Key 或 OAuth token，也不会把 app-server 原始 JSON、提示词、回复、
+推理、工具输入输出、diff 或审批请求发给前端。
 
-### Files & Prompts
+本地会以只读方式扫描 `CODEX_HOME/sessions` 与
+`CODEX_HOME/archived_sessions`（未设置时为 `%USERPROFILE%/.codex`），只提取：
 
-- File tree with search, file-type icons, and Reveal in Finder/Explorer.
-- Prompt library for global/workspace prompts: create/edit/delete/move and run in current or new threads.
+- 首个 `session_meta` 的线程 ID，以及结构化的 cwd、线程名、模型字段；
+- 最新 `turn_context` 的 cwd 和模型；
+- `event_msg.token_count.info` 的数字 token/context 字段；
+- 时间戳或文件修改时间。
 
-### UI & Experience
+扫描有候选数、打开文件数、单行大小和刷新频率上限；选中持续增长的 JSONL 后按
+已读字节偏移增量解析，并有界缓存尚未写完的末行，不会每次从头重读整段历史。Git 只执行
+`rev-parse --show-toplevel` 与 `branch --show-current`，并带超时。
+当前上下文占用优先取该会话的 `last_token_usage`；累计的
+`total_token_usage` 仅在 last 缺失时回退使用。`archived_sessions` 只能作为过期后备，
+不会被显示为当前活跃会话。
 
-- Resizable sidebar/right/plan/terminal/debug panels with persisted sizes.
-- Responsive layouts (desktop/tablet/phone) with tabbed navigation.
-- Sidebar usage and credits meter for account rate limits plus a home usage snapshot.
-- Terminal dock with multiple tabs for background commands (experimental).
-- In-app updates with toast-driven download/install, debug panel copy/clear, sound notifications, plus platform-specific window effects (macOS overlay title bar + vibrancy) and a reduced transparency toggle.
+完整协议能力矩阵见 [docs/app-server-events.md](docs/app-server-events.md)。
 
-## Requirements
+## Tibo 重置情报
 
-- Node.js + npm
-- Rust toolchain (stable)
-- CMake (required for native dependencies; dictation/Whisper uses it)
-- LLVM/Clang (required on Windows to build dictation dependencies via bindgen)
-- Codex CLI installed and available as `codex` in `PATH` (or configure a custom Codex binary in app/workspace settings)
-- Git CLI (used for worktree operations)
-- GitHub CLI (`gh`) for GitHub Issues/PR integrations (optional)
+该卡片不调用模型，也不消耗 Codex token。应用启动、手动刷新以及每 2 小时会做一次
+普通的只读 HTTPS 检查：先从 `codex-reset.com/api/feed` 的社区公开 feed 发现候选，
+再通过 X 官方免认证 `publish.x.com/oembed` 逐条核对作者确为 `@thsottiaux`。
+它不登录 X，不读取或保存浏览器 Cookie，不发送 Authorization、Bearer token、API Key，
+也不会执行第三方返回的 HTML/脚本。前端只收到最多两条经过长度、URL、作者和控制字符
+校验的 typed 结果；原始响应不落盘、不写日志。
 
-If you hit native build errors, run:
+“已确认重置”和“疑似即将重置”严格分开；社区源可能延迟、误判或漏报，卡片仅作情报
+提示，真实剩余额度仍以本机 `account/rateLimits/read` 为准。检查失败时保留运行期内上次
+成功结果并标明 last-good/stale，不会高频重试，也不会影响 Codex 本地监控。
 
-```bash
-npm run doctor
+## 环境要求
+
+- Windows 10/11 x64
+- Node.js 与 npm
+- Rust stable MSVC toolchain
+- Visual Studio 2022 Build Tools，含 Desktop development with C++ 与 Windows SDK
+- 已安装并正常登录的 Codex CLI；`codex` 必须在 `PATH`
+
+诊断脚本只检查 Node 与 Codex CLI。项目没有 CMake、LLVM、Whisper、音频、远程
+daemon、移动端或 updater 依赖。
+
+## 开发
+
+```powershell
+npm ci
+npm run doctor:strict
+npm run tauri:dev:win
 ```
 
-## Getting Started
+单独启动 `npm run dev` 只会得到浏览器前端；实时数据和窗口行为依赖 Tauri 后端。
 
-Install dependencies:
+## 验证
 
-```bash
-npm install
+```powershell
+npm run typecheck
+npm run lint
+npm run test
+Push-Location src-tauri
+cargo test --lib
+cargo check
+Pop-Location
 ```
 
-Run in dev mode:
+协议更新时还应按 [docs/app-server-events.md](docs/app-server-events.md) 的生成与核对
+流程重新审计白名单和事件投影。
 
-```bash
-npm run tauri:dev
-```
+## 构建与安装
 
-## iOS Support (WIP)
-
-iOS support is currently in progress.
-
-- Current status: mobile layout runs, remote backend flow is wired, and iOS defaults to remote backend mode.
-- Current limits: terminal and dictation remain unavailable on mobile builds.
-- Desktop behavior is unchanged: macOS/Linux/Windows remain local-first unless remote mode is explicitly selected.
-
-### iOS + Tailscale Setup (TCP)
-
-Use this when connecting the iOS app to a desktop-hosted daemon over your Tailscale tailnet.
-Canonical runbook: `docs/mobile-ios-tailscale-blueprint.md`.
-
-1. Install and sign in to Tailscale on both desktop and iPhone (same tailnet).
-2. On desktop CodexMonitor, open `Settings > Server`.
-3. Set a `Remote backend token`.
-4. Start the desktop daemon with `Start daemon` (in `Mobile access daemon`).
-5. In `Tailscale helper`, use `Detect Tailscale` and note the suggested host (for example `your-mac.your-tailnet.ts.net:4732`).
-6. On iOS CodexMonitor, open `Settings > Server`.
-7. Enter the desktop Tailscale host and the same token.
-8. Tap `Connect & test` and confirm it succeeds.
-
-Notes:
-
-- The desktop daemon must stay running while iOS is connected.
-- If the test fails, confirm both devices are online in Tailscale and that host/token match desktop settings.
-
-### Headless Daemon Management (No Desktop UI)
-
-Use the standalone daemon control CLI when you want iOS remote mode without keeping the desktop app open.
-
-Build binaries:
-
-```bash
-cd src-tauri
-cargo build --bin codex_monitor_daemon --bin codex_monitor_daemonctl
-```
-
-Examples:
-
-```bash
-# Show current daemon status
-./target/debug/codex_monitor_daemonctl status
-
-# Start daemon using host/token from settings.json
-./target/debug/codex_monitor_daemonctl start
-
-# Stop daemon
-./target/debug/codex_monitor_daemonctl stop
-
-# Print equivalent daemon start command
-./target/debug/codex_monitor_daemonctl command-preview
-```
-
-Useful overrides:
-
-- `--data-dir <path>`: app data dir containing `settings.json` / `workspaces.json`
-- `--listen <addr>`: bind address override
-- `--token <token>`: token override
-- `--daemon-path <path>`: explicit `codex-monitor-daemon` binary path
-- `--json`: machine-readable output
-
-### iOS Prerequisites
-
-- Xcode + Command Line Tools installed.
-- Rust iOS targets installed:
-
-```bash
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-# Optional (Intel Mac simulator builds):
-rustup target add x86_64-apple-ios
-```
-
-- Apple signing configured (development team).
-  - Set `bundle.iOS.developmentTeam` and `identifier` in `src-tauri/tauri.ios.local.conf.json` (preferred for local machine setup), or
-  - set values in `src-tauri/tauri.ios.conf.json`, or
-  - pass `--team <TEAM_ID>` to the device script.
-  - `build_run_ios*.sh` and `release_testflight_ios.sh` automatically merge `src-tauri/tauri.ios.local.conf.json` when present.
-
-### Run on iOS Simulator
-
-```bash
-./scripts/build_run_ios.sh
-```
-
-Options:
-
-- `--simulator "<name>"` to target a specific simulator.
-- `--target aarch64-sim|x86_64-sim` to override architecture.
-- `--skip-build` to reuse the current app bundle.
-- `--no-clean` to preserve `src-tauri/gen/apple/build` between builds.
-
-### Run on USB Device
-
-List discoverable devices:
-
-```bash
-./scripts/build_run_ios_device.sh --list-devices
-```
-
-Build, install, and launch on a specific device:
-
-```bash
-./scripts/build_run_ios_device.sh --device "<device name or identifier>" --team <TEAM_ID>
-```
-
-Additional options:
-
-- `--target aarch64` to override architecture.
-- `--skip-build` to reuse the current app bundle.
-- `--bundle-id <id>` to launch a non-default bundle identifier.
-
-First-time device setup usually requires:
-
-1. iPhone unlocked and trusted with this Mac.
-2. Developer Mode enabled on iPhone.
-3. Pairing/signing approved in Xcode at least once.
-
-If signing is not ready yet, open Xcode from the script flow:
-
-```bash
-./scripts/build_run_ios_device.sh --open-xcode
-```
-
-### iOS TestFlight Release (Scripted)
-
-Use the end-to-end script to archive, upload, configure compliance, assign beta group, and submit for beta review.
-
-```bash
-./scripts/release_testflight_ios.sh
-```
-
-The script auto-loads release metadata from `.testflight.local.env` (gitignored).
-For new setups, copy `.testflight.local.env.example` to `.testflight.local.env` and fill values.
-
-## Release Build
-
-Build the production Tauri bundle:
-
-```bash
-npm run tauri:build
-```
-
-Artifacts will be in `src-tauri/target/release/bundle/` (platform-specific subfolders).
-
-### Windows (opt-in)
-
-Windows builds are opt-in and use a separate Tauri config file to avoid macOS-only window effects.
-
-```bash
+```powershell
+npm ci
 npm run tauri:build:win
 ```
 
-Artifacts will be in:
+构建产物位于：
 
-- `src-tauri/target/release/bundle/nsis/` (installer exe)
-- `src-tauri/target/release/bundle/msi/` (msi)
- 
-Note: building from source on Windows requires LLVM/Clang (for `bindgen` / `libclang`) in addition to CMake.
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/*-setup.exe`
+- 当前版本的预期文件名：
+  `src-tauri/target/release/bundle/nsis/Codex 实时监控_1.0.0_x64-setup.exe`
+- 未打包可执行文件：`src-tauri/target/release/codex-monitor.exe`
 
-## Type Checking
+运行 NSIS 安装包即可安装。关闭主窗口只会隐藏到托盘；请使用托盘菜单或界面退出
+按钮彻底结束 app-server 子进程和监控器。
 
-Run the TypeScript checker (no emit):
+## 代码入口
 
-```bash
-npm run typecheck
-```
+- 前端入口：`src/main.tsx`
+- 监控界面：`src/monitor/`
+- Tauri 入口与 IPC 注册：`src-tauri/src/lib.rs`
+- app-server 只读传输：`src-tauri/src/monitor/app_server.rs`
+- 快照与刷新编排：`src-tauri/src/monitor/manager.rs`
+- 本地 session 读取：`src-tauri/src/monitor/session.rs`
+- Windows 托盘：`src-tauri/src/monitor/tray.rs`
 
-Note: `npm run build` also runs `tsc` before bundling the frontend.
+更细的任务导航见 [docs/codebase-map.md](docs/codebase-map.md)。
 
-## Validation
+## 协议基线与来源
 
-Recommended validation commands:
+协议已在 2026-08-12 使用 `codex-cli 0.140.0` 的官方生成命令
+`generate-ts --experimental` 与 `generate-json-schema --experimental` 实测核对。
+当前账号实测只返回 10080 分钟（weekly）配额窗口，因此动态窗口逻辑和
+weekly-only 行为都有专门测试。
 
-```bash
-npm run lint
-npm run test
-npm run typecheck
-cd src-tauri && cargo check
-```
+## 来源与许可
 
-## Codebase Navigation
-
-For task-oriented file lookup ("if you need X, edit Y"), use:
-
-- `docs/codebase-map.md`
-
-## Project Structure
-
-```
-src/
-  features/         feature-sliced UI + hooks
-  features/app/bootstrap/      app bootstrap orchestration
-  features/app/orchestration/  app layout/thread/workspace orchestration
-  features/threads/hooks/threadReducer/  thread reducer slices
-  services/         Tauri IPC wrapper
-  styles/           split CSS by area
-  types.ts          shared types
-src-tauri/
-  src/lib.rs        Tauri app backend command registry
-  src/bin/codex_monitor_daemon.rs  remote daemon JSON-RPC process
-  src/bin/codex_monitor_daemon/rpc/  daemon RPC domain handlers
-  src/shared/       shared backend core used by app + daemon
-  src/shared/git_ui_core/      git/github shared core modules
-  src/shared/workspaces_core/  workspace/worktree shared core modules
-  src/workspaces/   workspace/worktree adapters
-  src/codex/        codex app-server adapters
-  src/files/        file adapters
-  tauri.conf.json   window configuration
-```
-
-## Notes
-
-- Workspaces persist to `workspaces.json` under the app data directory.
-- App settings persist to `settings.json` under the app data directory (theme, backend mode/provider, remote endpoints/tokens, Codex path, default access mode, UI scale, follow-up message behavior).
-- Feature settings are supported in the UI and synced to `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`) on load/save. Stable: Collaboration modes (`features.collaboration_modes`), personality (`personality`), and Background terminal (`features.unified_exec`). Experimental: Apps (`features.apps`). Steering capability still follows Codex `features.steer`, but follow-up default behavior is controlled in Settings → Composer.
-- On launch and on window focus, the app reconnects and refreshes thread lists for each workspace.
-- Threads are restored by filtering `thread/list` results using the workspace `cwd`.
-- Selecting a thread always calls `thread/resume` to refresh messages from disk.
-- CLI sessions appear if their `cwd` matches the workspace path; they are not live-streamed unless resumed.
-- The app uses `codex app-server` over stdio; see `src-tauri/src/lib.rs` and `src-tauri/src/codex/`.
-- The remote daemon entrypoint is `src-tauri/src/bin/codex_monitor_daemon.rs`; RPC routing lives in `src-tauri/src/bin/codex_monitor_daemon/rpc.rs` and domain handlers in `src-tauri/src/bin/codex_monitor_daemon/rpc/`.
-- Shared domain logic lives in `src-tauri/src/shared/` (notably `src-tauri/src/shared/git_ui_core/` and `src-tauri/src/shared/workspaces_core/`).
-- Codex home resolves from workspace settings (if set), then legacy `.codexmonitor/`, then `$CODEX_HOME`/`~/.codex`.
-- Worktree agents live under the app data directory (`worktrees/<workspace-id>`); legacy `.codex-worktrees/` paths remain supported, and the app no longer edits repo `.gitignore` files.
-- UI state (panel sizes, reduced transparency toggle, recent thread activity) is stored in `localStorage`.
-- Custom prompts load from `$CODEX_HOME/prompts` (or `~/.codex/prompts`) with optional frontmatter description/argument hints.
-
-## Tauri IPC Surface
-
-Frontend calls live in `src/services/tauri.ts` and map to commands in `src-tauri/src/lib.rs`. The current surface includes:
-
-- Settings/config/files: `get_app_settings`, `update_app_settings`, `get_codex_config_path`, `get_config_model`, `file_read`, `file_write`, `codex_doctor`, `menu_set_accelerators`.
-- Workspaces/worktrees: `list_workspaces`, `is_workspace_path_dir`, `add_workspace`, `add_clone`, `add_worktree`, `worktree_setup_status`, `worktree_setup_mark_ran`, `rename_worktree`, `rename_worktree_upstream`, `apply_worktree_changes`, `update_workspace_settings`, `remove_workspace`, `remove_worktree`, `connect_workspace`, `list_workspace_files`, `read_workspace_file`, `open_workspace_in`, `get_open_app_icon`.
-- Threads/turns/reviews: `start_thread`, `fork_thread`, `compact_thread`, `list_threads`, `resume_thread`, `archive_thread`, `set_thread_name`, `send_user_message`, `turn_interrupt`, `respond_to_server_request`, `start_review`, `remember_approval_rule`, `get_commit_message_prompt`, `generate_commit_message`, `generate_run_metadata`.
-- Account/models/collaboration: `model_list`, `account_rate_limits`, `account_read`, `skills_list`, `apps_list`, `collaboration_mode_list`, `codex_login`, `codex_login_cancel`, `list_mcp_server_status`.
-- Git/GitHub: `get_git_status`, `list_git_roots`, `get_git_diffs`, `get_git_log`, `get_git_commit_diff`, `get_git_remote`, `stage_git_file`, `stage_git_all`, `unstage_git_file`, `revert_git_file`, `revert_git_all`, `commit_git`, `push_git`, `pull_git`, `fetch_git`, `sync_git`, `list_git_branches`, `checkout_git_branch`, `create_git_branch`, `get_github_issues`, `get_github_pull_requests`, `get_github_pull_request_diff`, `get_github_pull_request_comments`.
-- Prompts: `prompts_list`, `prompts_create`, `prompts_update`, `prompts_delete`, `prompts_move`, `prompts_workspace_dir`, `prompts_global_dir`.
-- Terminal/dictation/notifications/usage: `terminal_open`, `terminal_write`, `terminal_resize`, `terminal_close`, `dictation_model_status`, `dictation_download_model`, `dictation_cancel_download`, `dictation_remove_model`, `dictation_request_permission`, `dictation_start`, `dictation_stop`, `dictation_cancel`, `send_notification_fallback`, `is_macos_debug_build`, `local_usage_snapshot`.
-- Remote backend helpers: `tailscale_status`, `tailscale_daemon_command_preview`, `tailscale_daemon_start`, `tailscale_daemon_stop`, `tailscale_daemon_status`.
+本项目延续 CodexMonitor 的 MIT 许可。配额语义参考了 CodexBar 的动态窗口与
+unknown/last-good 处理，但未引入其 OAuth、Cookie 或 API 采集路径。完整第三方
+声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
